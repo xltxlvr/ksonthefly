@@ -30,8 +30,19 @@ local function quote(s)
   return "'" .. s:gsub("'", "'\\''") .. "'"
 end
 
+-- PowerShell completes a file name to .\name.tex, but TeX would read the
+-- backslash as the start of a macro. Arguments that begin with a backslash
+-- are TeX code and are left alone, as are options.
+local function tex_path(s)
+  if s:match("^[-\\&]") then return s end
+  local path = s:match("^%.%.?\\") or s:match("^%a:\\")
+  local source = s:match("%.[tT][eE][xX]$") or s:match("%.[lL][tT][xX]$")
+  if not (path or (source and not s:match("{"))) then return s end
+  return (s:gsub("\\", "/"):gsub("^%./", ""))
+end
+
 local parts = { engine, "-halt-on-error", "-interaction=nonstopmode" }
-for i = 2, #arg do parts[#parts + 1] = quote(arg[i]) end
+for i = 2, #arg do parts[#parts + 1] = quote(tex_path(arg[i])) end
 local command = table.concat(parts, " ")
 
 local verbose = os.getenv("KSONTHEFLY_VERBOSE") == "1"
@@ -56,15 +67,22 @@ local function show_errors()
   os.remove(errfile)
 end
 
-local function execute()
-  if verbose then return os.execute(command) end
-  local a, b, c = os.execute(command .. " 2>" .. errfile)
-  show_errors()
-  return a, b, c
-end
-
+-- The engine does not write to the console itself. On Windows, its output
+-- showed up as blank lines there once kpathsea had called the hook (the same
+-- output redirected to a file was complete), so it is passed on from here.
 local function run()
-  local a, _, c = execute()
+  local redirect = verbose and " 2>&1" or (" 2>" .. errfile)
+  local pipe = io.popen(command .. redirect, "r")
+  if not pipe then
+    say("cannot run " .. engine)
+    return 1
+  end
+  for line in pipe:lines("L") do
+    io.write(line)
+    io.flush()
+  end
+  local a, _, c = pipe:close()
+  if not verbose then show_errors() end
   if type(a) == "number" then
     -- wait status on Unix, exit code on Windows
     if not windows and a > 255 then return math.floor(a / 256) end
