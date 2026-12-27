@@ -1,0 +1,3 @@
+*.bat text eol=crlf
+*.tlu text eol=lf
+*.tsv text eol=lf
