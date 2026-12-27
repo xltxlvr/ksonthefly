@@ -1,0 +1,215 @@
+-- mktextex.tlu : install missing TeX Live packages while TeX is running
+-- (prototype)
+--
+--   mktextex <file>           called by kpathsea; prints the path on stdout
+--   mktextex --update-index   rebuild the "file name -> package" index
+--
+-- MKTEXTEX_DRYRUN=1 : report the package, do not install.
+-- MKTEXTEX_MARK=file : record that this TeX run needed a new package, so
+--                      that a wrapper (ksonthefly.bat) knows a rerun may help.
+-- stdout is reserved for the result path. Messages go to stderr.
+
+local windows = os.type == "windows"
+local kp = kpse.new("kpsewhich", "kpsewhich")
+
+-- only these are worth installing for; .aux, .cfg and friends are ignored
+local wanted = { sty = true, cls = true, def = true, clo = true,
+                 fd = true, ldf = true }
+
+-- under ksonthefly stderr is held back until the run ends, so progress messages
+-- go straight to the console
+local console
+if os.getenv("MKTEXTEX_QUIET") == "1" then
+  if windows then
+    console = io.open("CONOUT$", "w") or io.open("CON", "w")
+  else
+    console = io.open("/dev/tty", "w")
+  end
+end
+
+-- one dot for each call, to show that something is going on
+if console and arg[1] ~= "--update-index" then
+  console:write(".")
+  console:flush()
+end
+
+local function say(msg)
+  local out = console or io.stderr
+  out:write(console and "\n" or "", "mktextex: ", msg, "\n")
+  out:flush()
+end
+
+local function fail(msg)
+  if msg then say(msg) end
+  os.exit(1)
+end
+
+local vardir = kp:var_value("TEXMFVAR") .. "/mktextex"
+local index_file = vardir .. "/index.tsv"
+local log_file = vardir .. "/tlmgr.log"
+
+local function mark(pkg)
+  local name = os.getenv("MKTEXTEX_MARK")
+  if not name or name == "" then return end
+  local f = io.open(name, "a")
+  if f then
+    f:write(pkg, "\n")
+    f:close()
+  end
+end
+
+local function ensure_dir(dir)
+  if lfs.isdir(dir) then return end
+  local parent = dir:match("^(.*)/[^/]+$")
+  if parent and parent ~= "" then ensure_dir(parent) end
+  lfs.mkdir(dir)
+end
+
+-- lower is better; nil means "never use"
+local function rank(path)
+  if not path:match("^tex/") or path:match("%-dev/") then return nil end
+  if path:match("^tex/latex/") then return 1 end
+  if path:match("^tex/generic/") then return 2 end
+  if path:match("^tex/context/") or path:match("^tex/plain/") then return nil end
+  return 3
+end
+
+local function update_index()
+  ensure_dir(vardir)
+  say("reading the remote package database (this takes a while)")
+  -- "tlmgr dump-tlpdb" refuses multiple repositories at once, so ask for
+  -- each one; on a tie the "main" repository, read first, wins
+  local repos = {}
+  local list = io.popen("tlmgr repository list", "r")
+  if not list then fail("cannot run tlmgr") end
+  for line in list:lines() do
+    local url, tag = line:match("^%s+(.-)%s+%((.-)%)%s*$")
+    if not url then url = line:match("^%s+(%S.-)%s*$") end
+    if url then
+      table.insert(repos, tag == "main" and 1 or #repos + 1, url)
+    end
+  end
+  list:close()
+  if #repos == 0 then fail("no repository found") end
+
+  local best = {}
+  for _, repo in ipairs(repos) do
+    say("reading " .. repo)
+    local pipe = io.popen('tlmgr --repository "' .. repo ..
+                          '" dump-tlpdb --remote', "r")
+    if not pipe then fail("cannot run tlmgr") end
+    local pkg, in_run = nil, false
+    for line in pipe:lines() do
+      line = line:gsub("\r$", "")
+      local name = line:match("^name (%S+)")
+      if name then
+        pkg, in_run = name, false
+      elseif line:match("^runfiles ") then
+        in_run = true
+      elseif in_run and line:sub(1, 1) == " " then
+        local path = line:match("^ (%S+)")
+        path = path:gsub("^RELOC/", ""):gsub("^texmf%-dist/", "")
+        local base = path:match("([^/]+)$")
+        local ext = base and base:match("%.([^.]+)$")
+        local r = ext and wanted[ext] and rank(path)
+        if r and pkg and not pkg:match("^00") then
+          local old = best[base]
+          if not old or r < old.r then
+            best[base] = { r = r, pkg = pkg, path = path }
+          end
+        end
+      else
+        in_run = false
+      end
+    end
+    pipe:close()
+  end
+
+  if not next(best) then fail("no data from tlmgr; the old index is kept") end
+  local tmp = index_file .. ".new"
+  local out = assert(io.open(tmp, "w"))
+  local n = 0
+  for base, e in pairs(best) do
+    out:write(base, "\t", e.pkg, "\t", e.path, "\n")
+    n = n + 1
+  end
+  out:close()
+  os.remove(index_file)
+  assert(os.rename(tmp, index_file))
+  say(n .. " files indexed: " .. index_file)
+end
+
+-- font names come from fontnames.tsv next to this script
+local font_index = (arg[0]:gsub("\\", "/"):match("^(.*)/") or ".")
+                   .. "/fontnames.tsv"
+
+local function lookup(file, index)
+  local f = io.open(index, "r")
+  if not f then return nil end
+  local prefix = file .. "\t"
+  for line in f:lines() do
+    if line:sub(1, #prefix) == prefix then
+      f:close()
+      return line:match("^[^\t]*\t([^\t]*)\t([^\t\r]*)")
+    end
+  end
+  f:close()
+end
+
+local file = arg[1]
+if file == "--update-index" then
+  update_index()
+  os.exit(0)
+end
+
+-- bare file names only
+if not file or file:match("[/\\]") then os.exit(1) end
+
+-- fontspec asks for <Name>.fontspec (spaces removed, and no extension even
+-- when a file name was given) before it looks for the font itself
+local font = file:match("^(.+)%.fontspec$")
+local ext = file:match("%.([^.]+)$")
+if not font and not (ext and wanted[ext]) then os.exit(1) end
+
+-- the name goes into the index lookup only, never into a command line
+local pkg, path
+if font then
+  pkg, path = lookup(font:lower(), font_index)
+else
+  if not lfs.isfile(index_file) then
+    fail("no index yet; run: mktextex --update-index")
+  end
+  pkg, path = lookup(file, index_file)
+end
+if not pkg then os.exit(1) end
+if not pkg:match("^[%w%._%-]+$") then fail("odd package name, skipped") end
+
+local full = kp:var_value("TEXMFDIST") .. "/" .. path
+
+-- already installed (this TeX run may still hold the old ls-R)
+if lfs.isfile(full) then
+  if font then os.exit(1) end -- nothing to do, and asked for very often
+  mark(pkg)
+  io.write(full)
+  os.exit(0)
+end
+
+if os.getenv("MKTEXTEX_DRYRUN") == "1" then
+  fail(file .. " is in package " .. pkg .. " (dry run, not installed)")
+end
+
+ensure_dir(vardir)
+say("installing " .. pkg .. " for " .. file .. " (please wait)")
+local started = os.time()
+os.setenv("MKTEXTEX", "0") -- no recursion from anything tlmgr runs
+local redirect = ' >> "' .. log_file .. '" 2>&1'
+os.execute("tlmgr install " .. pkg .. redirect)
+
+if not lfs.isfile(full) then
+  fail("install failed, see " .. log_file)
+end
+say(pkg .. " installed (" .. os.difftime(os.time(), started) .. " s)")
+mark(pkg)
+-- there is no .fontspec file to hand back: the font itself is now installed
+if font then os.exit(1) end
+io.write(full)

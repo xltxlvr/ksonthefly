@@ -1,0 +1,88 @@
+-- make-fontindex.tlu : build fontnames.tsv (font name -> package)
+--
+--   texlua make-fontindex.tlu [output file]
+--
+-- Run this on a FULL TeX Live: names are read from the font files themselves.
+-- The result is shipped with mktextex.tlu to small installations.
+-- Line format: key <TAB> package <TAB> path below texmf-dist
+
+local kp = kpse.new("kpsewhich", "kpsewhich")
+local root = kp:var_value("TEXMFROOT")
+local dist = kp:var_value("TEXMFDIST")
+local output = arg[1] or "fontnames.tsv"
+
+-- file -> package, from the local package database
+local owner, pkg = {}, nil
+for line in io.lines(root .. "/tlpkg/texlive.tlpdb") do
+  line = line:gsub("\r$", "")
+  local name = line:match("^name (%S+)")
+  if name then
+    pkg = name
+  else
+    local path = line:match("^ (%S+)")
+    if path then
+      path = path:gsub("^RELOC/", ""):gsub("^texmf%-dist/", "")
+      if path:match("^fonts/opentype/") or path:match("^fonts/truetype/") then
+        owner[path] = pkg
+      end
+    end
+  end
+end
+
+local paths = {}
+for path in pairs(owner) do paths[#paths + 1] = path end
+table.sort(paths)
+
+-- same normalisation as in mktextex.tlu
+local function key(s) return (s:gsub("%s+", ""):lower()) end
+
+local best = {}
+local function add(name, score, path)
+  if not name or name == "" then return end
+  local k = key(name)
+  local old = best[k]
+  if not old or score < old.score then
+    best[k] = { score = score, pkg = owner[path], path = path }
+  end
+end
+
+local read, skipped = 0, 0
+for _, path in ipairs(paths) do
+  local ext = path:match("%.([^./]+)$")
+  ext = ext and ext:lower()
+  if ext == "otf" or ext == "ttf" or ext == "ttc" then
+    local file = dist .. "/" .. path
+    local info = lfs.isfile(file) and fontloader.info(file)
+    if info then
+      read = read + 1
+      local list = info.fontname and { info } or info
+      local stem = path:match("([^/]+)%.[^./]+$")
+      add(stem, 0, path)
+      for _, i in ipairs(list) do
+        add(i.fontname, 1, path)
+        add(i.fullname, 2, path)
+        -- a family name should lead to its regular face
+        local w = (i.weight or ""):lower()
+        local regular = w == "regular" or w == "book" or w == "normal"
+        regular = regular and (tonumber(i.italicangle) or 0) == 0
+        add(i.familyname, regular and 3 or 4, path)
+      end
+    else
+      skipped = skipped + 1
+    end
+  end
+end
+
+local keys = {}
+for k in pairs(best) do
+  if not k:match("[\t\r\n]") then keys[#keys + 1] = k end
+end
+table.sort(keys)
+
+local out = assert(io.open(output, "wb"))
+for _, k in ipairs(keys) do
+  out:write(k, "\t", best[k].pkg, "\t", best[k].path, "\n")
+end
+out:close()
+io.stderr:write(#keys, " names from ", read, " fonts (", skipped,
+                " skipped): ", output, "\n")

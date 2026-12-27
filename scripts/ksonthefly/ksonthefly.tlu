@@ -1,0 +1,113 @@
+-- ksonthefly.tlu : compile with on-the-fly package installation
+--
+--   ksonthefly <engine> [options] file.tex
+--
+-- Runs the engine with the mktextex hook enabled, and runs it again when a
+-- run that installed something has failed (new fonts are not visible to the
+-- engine that was already running).
+--
+-- kpathsea announces every call of the hook on stderr. Those lines are removed;
+-- set KSONTHEFLY_VERBOSE=1 to see everything as it comes.
+
+local windows = os.type == "windows"
+local kp = kpse.new("kpsewhich", "kpsewhich")
+
+local function say(msg) io.stderr:write("ksonthefly: ", msg, "\n") end
+
+local engine = arg[1]
+if not engine or not arg[2] then
+  say("usage: ksonthefly engine [options] file.tex")
+  os.exit(1)
+end
+if not engine:match("^[%w%-_]+$") then
+  say("engine must be a plain program name such as pdflatex")
+  os.exit(1)
+end
+
+local function quote(s)
+  if s:match("^[%w%-_=%./\\:]+$") then return s end
+  if windows then return '"' .. s:gsub('"', '\\"') .. '"' end
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local parts = { engine, "-halt-on-error", "-interaction=nonstopmode" }
+for i = 2, #arg do parts[#parts + 1] = quote(arg[i]) end
+local command = table.concat(parts, " ")
+
+local verbose = os.getenv("KSONTHEFLY_VERBOSE") == "1"
+local errfile = "ksonthefly-stderr.tmp"
+if not verbose then os.setenv("MKTEXTEX_QUIET", "1") end
+
+local function noise(line)
+  return line == ""
+      or line:match("^kpathsea: Running mktextex ")
+      or line:match("^The command name is .*mktextex$")
+end
+
+-- show what else the engine wrote to stderr
+local function show_errors()
+  local f = io.open(errfile, "r")
+  if not f then return end
+  for line in f:lines() do
+    line = line:gsub("\r$", "")
+    if not noise(line) then io.stderr:write(line, "\n") end
+  end
+  f:close()
+  os.remove(errfile)
+end
+
+local function execute()
+  if verbose then return os.execute(command) end
+  local a, b, c = os.execute(command .. " 2>" .. errfile)
+  show_errors()
+  return a, b, c
+end
+
+local function run()
+  local a, _, c = execute()
+  if type(a) == "number" then
+    -- wait status on Unix, exit code on Windows
+    if not windows and a > 255 then return math.floor(a / 256) end
+    return a
+  end
+  if a then return 0 end
+  return c or 1
+end
+
+-- first use on this machine: build the package index
+local index = kp:var_value("TEXMFVAR") .. "/mktextex/index.tsv"
+if not lfs.isfile(index) then
+  say("no package index yet, building it")
+  os.execute("mktextex --update-index")
+end
+
+local marker = "mktextex-installed.tmp"
+os.setenv("MKTEXTEX", "1")
+os.setenv("MKTEXTEX_MARK", marker)
+
+-- no slow METAFONT runs for fonts that are merely not visible yet
+local saved_pk, saved_tfm = os.getenv("MKTEXPK"), os.getenv("MKTEXTFM")
+os.setenv("MKTEXPK", "0")
+os.setenv("MKTEXTFM", "0")
+
+local status
+say("running " .. engine .. "; checking and installing packages can take " ..
+    "a while, please wait")
+for attempt = 1, 5 do
+  os.remove(marker)
+  status = run()
+  if status == 0 or not lfs.isfile(marker) then break end
+  if attempt < 5 then say("packages were installed, running again") end
+end
+
+-- some fonts really need METAFONT: try once with the normal settings
+if status ~= 0 then
+  say("trying once more with font generation enabled")
+  os.setenv("MKTEXPK", saved_pk)
+  os.setenv("MKTEXTFM", saved_tfm)
+  status = run()
+end
+
+os.remove(marker)
+say(status == 0 and "done" or "failed, see the log file")
+os.exit(status)
