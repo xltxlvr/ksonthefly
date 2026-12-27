@@ -2,10 +2,16 @@
 rem Install or remove ksonthefly (mktextex hook and wrapper) for TeX Live on Windows.
 rem   setup-ksonthefly.bat          install and build the package index
 rem   setup-ksonthefly.bat remove   remove the hook
-rem Another TeX Live location: set TLROOT=d:\texlive\2026 before running.
+rem TeX Live is found through kpsewhich on the PATH. To choose another one:
+rem set TLROOT=d:\texlive\2026 before running.
 setlocal
 
-if not defined TLROOT set "TLROOT=c:\usr\TeXLive\2026"
+if defined TLROOT goto have_root
+for /f "usebackq delims=" %%i in (`kpsewhich -var-value TEXMFROOT 2^>nul`) do set "TLROOT=%%i"
+if not defined TLROOT goto no_kpsewhich
+set "TLROOT=%TLROOT:/=\%"
+:have_root
+echo TeX Live: %TLROOT%
 set "TLBIN=%TLROOT%\bin\windows"
 
 if not exist "%TLBIN%\kpsewhich.exe" goto no_texlive
@@ -71,6 +77,11 @@ if exist "%HOOKDIR%\" rmdir "%HOOKDIR%"
 mktexlsr "%TEXMFDIST%"
 echo Removed. Installed packages and the index are left as they are.
 exit /b 0
+
+:no_kpsewhich
+echo kpsewhich was not found on the PATH.
+echo Set TLROOT to the TeX Live folder, e.g. set TLROOT=c:\texlive\2026
+exit /b 1
 
 :no_texlive
 echo TeX Live not found: %TLBIN%\kpsewhich.exe

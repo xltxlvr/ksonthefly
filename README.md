@@ -17,7 +17,7 @@ Windows용 TeX Live에서, 컴파일 도중에 빠진 패키지를 `tlmgr`로 �
 .\setup-ksonthefly.bat
 ```
 
-기본 위치는 `c:\usr\TeXLive\2026`입니다. 다른 곳에 설치했다면 먼저 지정합니다.
+TeX Live 위치는 `PATH`에 있는 `kpsewhich`로 자동 확인하고 화면에 표시합니다. `PATH`에 없거나 다른 TeX Live에 설치하려면 먼저 지정합니다.
 
 ```bat
 set TLROOT=c:\texlive\2026
