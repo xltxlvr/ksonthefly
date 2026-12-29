@@ -1,6 +1,6 @@
 # ksonthefly
 
-Windows용 TeX Live에서, 컴파일 도중에 빠진 패키지를 `tlmgr`로 자동 설치하는 도구입니다.
+Windows, Linux, WSL의 TeX Live에서, 컴파일 도중에 빠진 패키지를 `tlmgr`로 자동 설치하는 도구입니다.
 작은 규모로 설치한 TeX Live를 위해 만들었습니다. 아직 시제품입니다.
 
 ## 동작 방식
@@ -10,6 +10,8 @@ Windows용 TeX Live에서, 컴파일 도중에 빠진 패키지를 `tlmgr`로 �
 - 새로 설치한 글꼴은 실행 중인 엔진이 보지 못할 수 있습니다. 그래서 `ksonthefly` 명령은 설치가 있었던 컴파일이 실패하면 다시 실행합니다.
 
 ## 설치
+
+### Windows
 
 저장소 전체를 내려받아, 그 폴더에서 실행합니다. TeX Live 폴더에 쓸 수 있는 권한이 필요합니다.
 
@@ -31,7 +33,20 @@ PowerShell에서는 `$env:TLROOT = "c:\texlive\2026"`입니다.
 .\setup-ksonthefly.bat remove
 ```
 
-### TeX Live 배포본에 직접 넣기
+### Linux, WSL
+
+[tug.org에서 설치한 TeX Live](https://tug.org/texlive/)가 필요합니다. `apt`나 `dnf`로 설치한 TeX Live는 `tlmgr`로 패키지를 설치할 수 없어 지원하지 않습니다.
+
+```sh
+sh setup-ksonthefly.sh
+sh setup-ksonthefly.sh remove   # 제거
+```
+
+컴파일하는 사용자가 TeX Live 폴더에 쓸 수 있어야 합니다. `sudo`로 실행하지 마십시오. WSL에서는 Windows의 TeX Live와 별개로 WSL 안에 설치한 TeX Live에 적용됩니다.
+
+`xelatex`에서 글꼴 이름으로 TeX Live의 글꼴을 쓰려면 fontconfig 설정이 따로 필요합니다.
+
+### TeX Live 배포본에 직접 넣기 (Windows)
 
 | 저장소의 파일 | 넣을 위치 |
 |---|---|
