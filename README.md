@@ -3,6 +3,18 @@
 Windows, Linux, WSL의 TeX Live에서, 컴파일 도중에 빠진 패키지를 `tlmgr`로 자동 설치하는 도구입니다.
 작은 규모로 설치한 TeX Live를 위해 만들었습니다. 아직 시제품입니다.
 
+## 대상과 특징
+
+주 대상은 Windows입니다. Linux와 WSL의 TeX Live에는 비슷한 일을 하는 `texliveonfly`가 있습니다.
+
+`texliveonfly`와 다른 점은, `MKTEXTEX=1`만 켜면 `lualatex` 같은 컴파일 명령을 그대로 실행해도 빠진 패키지가 설치된다는 것입니다. 새로 설치한 글꼴 때문에 컴파일이 실패하면 한 번 더 실행하거나 `ksonthefly` 명령을 쓰십시오. 장기적으로는 MiKTeX의 자동 설치(`mpm`)에 가까운 사용감을 목표로 합니다.
+
+```sh
+export MKTEXTEX=1          # Linux, WSL
+set MKTEXTEX=1             # Windows cmd
+$env:MKTEXTEX = "1"        # Windows PowerShell
+```
+
 ## 동작 방식
 
 - kpathsea는 파일을 찾지 못하면 `mktextex`을 호출합니다. TeX Live에 없는 이 프로그램을 ksonthefly가 제공합니다.
